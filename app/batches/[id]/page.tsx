@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { getTtmsDb, TTMS_PROJECT_ID } from "@/lib/mongodb";
+import { generateSasUrl } from "@/lib/azure";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -23,6 +24,8 @@ import {
   BarChart3,
   UserCheck,
   Sun,
+  Video,
+  ExternalLink,
 } from "lucide-react";
 import { TeacherDetailModal, TeacherDetail } from "@/components/TeacherDetailModal";
 
@@ -212,12 +215,31 @@ async function getBatchDetail(id: string) {
     (r) => r.type === "post_training"
   ).length;
 
+  // Video Feedbacks
+  const videoFeedbackDocs = await db
+    .collection("projectvideofeedbacks")
+    .find({ entityId: id, projectId })
+    .sort({ createdAt: 1 })
+    .toArray();
+
+  const videoFeedbacks = videoFeedbackDocs.map((v) => ({
+    id: v._id?.toString() ?? v.id ?? "",
+    title: v.title ?? v.fileName ?? "Untitled",
+    fileName: v.fileName ?? "",
+    fileSize: v.fileSize ?? 0,
+    mimeType: v.mimeType ?? "video/mp4",
+    signedUrl: generateSasUrl(v.fileUrl),
+    uploadedByRole: v.uploadedByRole ?? "",
+    createdAt: v.createdAt ? new Date(v.createdAt).toISOString() : "",
+  }));
+
   return {
     entity,
     trainers,
     teachers,
     analytics,
     dailyAttendance,
+    videoFeedbacks,
     summary: {
       totalTeachers: teachers.length,
       presentTeachersCount,
@@ -253,7 +275,7 @@ export default async function BatchDetailPage({
 
   if (!data) notFound();
 
-  const { entity, trainers, teachers, analytics, dailyAttendance, summary } = data;
+  const { entity, trainers, teachers, analytics, dailyAttendance, videoFeedbacks, summary } = data;
 
   const preFbCount = teachers.filter((t) => t.preFeedback).length;
   const postFbCount = teachers.filter((t) => t.postFeedback).length;
@@ -674,6 +696,63 @@ export default async function BatchDetailPage({
           )}
         </CardContent>
       </Card>
+
+      {/* Video Feedbacks Section */}
+      {videoFeedbacks.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Video className="h-4 w-4 text-rose-600" />
+              Video Feedbacks ({videoFeedbacks.length})
+            </CardTitle>
+          </CardHeader>
+          <Separator />
+          <CardContent className="pt-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {videoFeedbacks.map((v) => (
+                <div
+                  key={v.id}
+                  className="rounded-xl border border-gray-200 bg-gray-50 overflow-hidden flex flex-col"
+                >
+                  <video
+                    controls
+                    src={v.signedUrl}
+                    className="w-full aspect-video bg-black"
+                    preload="metadata"
+                  />
+                  <div className="p-3 flex flex-col gap-1">
+                    <p className="text-sm font-semibold text-gray-900 truncate">{v.title}</p>
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs text-gray-500 truncate">
+                        {v.fileName} &middot;{" "}
+                        {v.fileSize > 0
+                          ? v.fileSize >= 1024 * 1024
+                            ? `${(v.fileSize / (1024 * 1024)).toFixed(1)} MB`
+                            : `${(v.fileSize / 1024).toFixed(0)} KB`
+                          : v.mimeType}
+                      </p>
+                      <a
+                        href={v.signedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-2 flex-shrink-0 flex items-center gap-1 text-xs text-blue-600 hover:underline"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                        Open
+                      </a>
+                    </div>
+                    {v.uploadedByRole && (
+                      <p className="text-xs text-gray-400 capitalize">
+                        Uploaded by: {v.uploadedByRole.replace(/_/g, " ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

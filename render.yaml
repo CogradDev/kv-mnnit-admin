@@ -18,3 +18,9 @@ services:
         value: ttms
       - key: TTMS_PROJECT_ID
         value: 3e340414-ad51-463f-83f9-49c1e37c9132
+      - key: AZURE_STORAGE_ACCOUNT_NAME
+        value: ttmsstorage34097
+      - key: AZURE_STORAGE_CONTAINER_NAME
+        value: uploads
+      - key: AZURE_STORAGE_ACCOUNT_KEY
+        sync: false
