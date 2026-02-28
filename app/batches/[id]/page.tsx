@@ -158,6 +158,27 @@ async function getBatchDetail(id: string) {
             r.responses?.find((resp: { itemId: string }) => resp.itemId === item.id)
           )
           .filter(Boolean);
+
+        // Rating distribution (1–5)
+        const ratingValues = answers
+          .map((a: { value?: unknown } | undefined) =>
+            typeof a?.value === "number" ? (a.value as number) : null
+          )
+          .filter((v): v is number => v !== null);
+
+        const distribution: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+        for (const v of ratingValues) {
+          if (v >= 1 && v <= 5) distribution[v] = (distribution[v] ?? 0) + 1;
+        }
+
+        const avgScore =
+          ratingValues.length > 0
+            ? Math.round(
+                (ratingValues.reduce((s, v) => s + v, 0) / ratingValues.length) * 10
+              ) / 10
+            : 0;
+
+        // Text sample answers (for non-rating questions)
         const sampleAnswers = answers
           .slice(0, 5)
           .map((a: { value?: unknown } | undefined) =>
@@ -170,10 +191,22 @@ async function getBatchDetail(id: string) {
           question: item.question,
           type: item.type,
           answeredCount: answers.length,
+          avgScore,
+          distribution,
           sampleAnswers,
         };
       }
     );
+
+    // Overall average across all rating questions
+    type QStat = { type: string; answeredCount: number; avgScore: number };
+    const allAvgs = (questionStats as QStat[])
+      .filter((q) => q.type === "rating" && q.answeredCount > 0)
+      .map((q) => q.avgScore);
+    const overallAvg =
+      allAvgs.length > 0
+        ? Math.round((allAvgs.reduce((s, v) => s + v, 0) / allAvgs.length) * 10) / 10
+        : 0;
 
     return {
       templateId: tmpl.id,
@@ -182,9 +215,28 @@ async function getBatchDetail(id: string) {
       totalResponses: responses.length,
       totalAudience,
       completionRate,
+      overallAvg,
       questionStats,
     };
   });
+
+  // Pre/Post comparison — match questions by order index across both templates
+  type QStatFull = { question: string; type: string; answeredCount: number; avgScore: number; distribution: Record<number, number>; sampleAnswers: string[]; itemId: string };
+  const preAnalytics  = analytics.find((a) => a.type === "pre_training");
+  const postAnalytics = analytics.find((a) => a.type === "post_training");
+  const prePostComparison =
+    preAnalytics && postAnalytics
+      ? (preAnalytics.questionStats as QStatFull[]).map((preQ, idx) => {
+          const postQ = (postAnalytics.questionStats as QStatFull[])[idx];
+          const delta = postQ ? Math.round((postQ.avgScore - preQ.avgScore) * 10) / 10 : 0;
+          return {
+            question: preQ.question,
+            preAvg: preQ.avgScore,
+            postAvg: postQ?.avgScore ?? 0,
+            delta,
+          };
+        })
+      : [];
 
   // Daily attendance breakdown
   const dailyMap = new Map<string, { date: string; session: string; present: number; absent: number }>();
@@ -238,6 +290,7 @@ async function getBatchDetail(id: string) {
     trainers,
     teachers,
     analytics,
+    prePostComparison,
     dailyAttendance,
     videoFeedbacks,
     summary: {
@@ -275,7 +328,7 @@ export default async function BatchDetailPage({
 
   if (!data) notFound();
 
-  const { entity, trainers, teachers, analytics, dailyAttendance, videoFeedbacks, summary } = data;
+  const { entity, trainers, teachers, analytics, prePostComparison, dailyAttendance, videoFeedbacks, summary } = data;
 
   const preFbCount = teachers.filter((t) => t.preFeedback).length;
   const postFbCount = teachers.filter((t) => t.postFeedback).length;
@@ -601,41 +654,39 @@ export default async function BatchDetailPage({
           {analytics.length === 0 ? (
             <p className="text-sm text-gray-400">No feedback templates assigned to this batch.</p>
           ) : (
-            <div className="space-y-6">
-              {analytics.map((a) => (
-                <div key={a.templateId} className="space-y-4">
+            <div className="space-y-8">
+              {analytics.map((a, aIdx) => (
+                <div key={a.templateId} className="space-y-5">
                   {/* Template header */}
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <div>
-                      <h3 className="font-semibold text-sm text-gray-900">
-                        {a.templateName}
-                      </h3>
+                      <h3 className="font-semibold text-sm text-gray-900">{a.templateName}</h3>
                       <p className="text-xs text-gray-500 capitalize mt-0.5">
-                        {a.type?.replace("_", " ")} Feedback
+                        {a.type?.replace(/_/g, " ")} Feedback
                       </p>
                     </div>
-                    <div className="flex gap-3">
-                      <div className="text-center bg-indigo-50 rounded-lg px-4 py-2">
-                        <div className="text-xl font-bold text-indigo-700">
-                          {a.totalResponses}
-                        </div>
+                    <div className="flex gap-2 flex-wrap">
+                      <div className="text-center bg-indigo-50 rounded-lg px-4 py-2 min-w-[64px]">
+                        <div className="text-xl font-bold text-indigo-700">{a.totalResponses}</div>
                         <div className="text-xs text-indigo-600">Responses</div>
                       </div>
-                      <div className="text-center bg-blue-50 rounded-lg px-4 py-2">
-                        <div className="text-xl font-bold text-blue-700">
-                          {a.completionRate}%
-                        </div>
+                      <div className="text-center bg-blue-50 rounded-lg px-4 py-2 min-w-[64px]">
+                        <div className="text-xl font-bold text-blue-700">{a.completionRate}%</div>
                         <div className="text-xs text-blue-600">Completion</div>
                       </div>
+                      {a.overallAvg > 0 && (
+                        <div className="text-center bg-amber-50 rounded-lg px-4 py-2 min-w-[64px]">
+                          <div className="text-xl font-bold text-amber-700">{a.overallAvg}</div>
+                          <div className="text-xs text-amber-600">Avg Score</div>
+                        </div>
+                      )}
                     </div>
                   </div>
 
                   {/* Completion bar */}
                   <div>
                     <div className="flex justify-between text-xs text-gray-500 mb-1">
-                      <span>
-                        {a.totalResponses} of {a.totalAudience} teachers responded
-                      </span>
+                      <span>{a.totalResponses} of {a.totalAudience} teachers responded</span>
                       <span>{a.completionRate}%</span>
                     </div>
                     <div className="w-full bg-gray-100 rounded-full h-2">
@@ -649,49 +700,138 @@ export default async function BatchDetailPage({
                   {/* Per-question breakdown */}
                   {a.questionStats.length > 0 && (
                     <div className="space-y-3">
-                      {a.questionStats.map((q: { itemId: string; question: string; type: string; answeredCount: number; sampleAnswers: string[] }) => (
-                        <div
-                          key={q.itemId}
-                          className="bg-gray-50 rounded-lg p-3 border border-gray-100"
-                        >
-                          <div className="flex items-start justify-between gap-2 mb-2">
-                            <p className="text-sm font-medium text-gray-800">
-                              {q.question}
-                            </p>
-                            <div className="flex items-center gap-1.5 flex-shrink-0">
-                              <span className="text-xs bg-white border rounded px-1.5 py-0.5 text-gray-500 capitalize">
-                                {q.type}
-                              </span>
-                              <span className="text-xs text-gray-500">
-                                {q.answeredCount} answered
-                              </span>
+                      {a.questionStats.map((q: {
+                        itemId: string;
+                        question: string;
+                        type: string;
+                        answeredCount: number;
+                        avgScore: number;
+                        distribution: Record<number, number>;
+                        sampleAnswers: string[];
+                      }, qIdx: number) => {
+                        const maxCount = Math.max(...[1,2,3,4,5].map(s => q.distribution?.[s] ?? 0), 1);
+                        return (
+                          <div key={q.itemId} className="bg-gray-50 rounded-xl p-4 border border-gray-100">
+                            {/* Question header */}
+                            <div className="flex items-start justify-between gap-2 mb-3">
+                              <div className="flex items-start gap-2 min-w-0">
+                                <span className="flex-shrink-0 text-xs font-semibold text-indigo-600 bg-indigo-50 border border-indigo-100 rounded-full w-5 h-5 flex items-center justify-center mt-0.5">
+                                  {qIdx + 1}
+                                </span>
+                                <p className="text-sm font-medium text-gray-800 leading-snug">{q.question}</p>
+                              </div>
+                              <div className="flex items-center gap-2 flex-shrink-0">
+                                {q.type === "rating" && q.avgScore > 0 && (
+                                  <span className="text-sm font-bold text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-2 py-0.5">
+                                    ★ {q.avgScore}
+                                  </span>
+                                )}
+                                <span className="text-xs text-gray-400">{q.answeredCount} answered</span>
+                              </div>
                             </div>
+
+                            {/* Rating distribution bars */}
+                            {q.type === "rating" && q.answeredCount > 0 && (
+                              <div className="space-y-1.5">
+                                {[1, 2, 3, 4, 5].map((star) => {
+                                  const count = q.distribution?.[star] ?? 0;
+                                  const pct = q.answeredCount > 0 ? Math.round((count / q.answeredCount) * 100) : 0;
+                                  const barW = Math.round((count / maxCount) * 100);
+                                  return (
+                                    <div key={star} className="flex items-center gap-2 text-xs">
+                                      <span className="w-8 text-right font-medium text-gray-500 flex-shrink-0">
+                                        {star} ★
+                                      </span>
+                                      <div className="flex-1 bg-gray-200 rounded-full h-2.5 overflow-hidden">
+                                        <div
+                                          className={
+                                            star <= 2
+                                              ? "bg-red-400 h-2.5 rounded-full transition-all"
+                                              : star === 3
+                                              ? "bg-yellow-400 h-2.5 rounded-full transition-all"
+                                              : "bg-green-500 h-2.5 rounded-full transition-all"
+                                          }
+                                          style={{ width: `${barW}%` }}
+                                        />
+                                      </div>
+                                      <span className="w-6 text-center font-semibold text-gray-700 flex-shrink-0">{count}</span>
+                                      <span className="w-8 text-gray-400 flex-shrink-0">({pct}%)</span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Text question: sample answers */}
+                            {q.type !== "rating" && q.sampleAnswers.length > 0 && (
+                              <div className="space-y-1 mt-2">
+                                <p className="text-xs text-gray-400 font-medium">Sample responses:</p>
+                                {q.sampleAnswers.map((ans, i) => (
+                                  <p key={i} className="text-xs text-gray-600 bg-white border rounded px-2 py-1">{ans}</p>
+                                ))}
+                              </div>
+                            )}
                           </div>
-                          {q.sampleAnswers.length > 0 && (
-                            <div className="space-y-1">
-                              <p className="text-xs text-gray-400 font-medium">
-                                Sample responses:
-                              </p>
-                              {q.sampleAnswers.map((ans, i) => (
-                                <p
-                                  key={i}
-                                  className="text-xs text-gray-600 bg-white border rounded px-2 py-1 truncate"
-                                >
-                                  {ans}
-                                </p>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
-                  {analytics.indexOf(a) < analytics.length - 1 && (
-                    <Separator />
-                  )}
+                  {aIdx < analytics.length - 1 && <Separator />}
                 </div>
               ))}
+
+              {/* Pre vs Post Comparison Table */}
+              {prePostComparison.length > 0 && (
+                <div className="space-y-3">
+                  <Separator />
+                  <div>
+                    <h3 className="text-sm font-semibold text-gray-900 mb-1">Pre vs Post Comparison</h3>
+                    <p className="text-xs text-gray-500 mb-3">Average score per question before and after training</p>
+                    <div className="overflow-x-auto rounded-xl border border-gray-200">
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="bg-gray-50 border-b border-gray-200">
+                            <th className="text-left px-4 py-2.5 text-xs font-semibold text-gray-600 w-1/2">Question</th>
+                            <th className="text-center px-3 py-2.5 text-xs font-semibold text-gray-500">Pre</th>
+                            <th className="text-center px-3 py-2.5 text-xs font-semibold text-gray-500">Post</th>
+                            <th className="text-center px-3 py-2.5 text-xs font-semibold text-gray-500">Change</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {prePostComparison.map((row: { question: string; preAvg: number; postAvg: number; delta: number }, i: number) => (
+                            <tr key={i} className="bg-white hover:bg-gray-50 transition-colors">
+                              <td className="px-4 py-3 text-xs text-gray-700 leading-snug">{row.question}</td>
+                              <td className="px-3 py-3 text-center">
+                                <span className="text-xs font-semibold text-gray-600 bg-gray-100 rounded px-1.5 py-0.5">
+                                  ★ {row.preAvg}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                <span className="text-xs font-semibold text-blue-700 bg-blue-50 rounded px-1.5 py-0.5">
+                                  ★ {row.postAvg}
+                                </span>
+                              </td>
+                              <td className="px-3 py-3 text-center">
+                                <span className={`text-xs font-bold rounded px-1.5 py-0.5 ${
+                                  row.delta > 0
+                                    ? "text-green-700 bg-green-50"
+                                    : row.delta < 0
+                                    ? "text-red-600 bg-red-50"
+                                    : "text-gray-500 bg-gray-100"
+                                }`}>
+                                  {row.delta > 0 ? "▲" : row.delta < 0 ? "▼" : "—"}{" "}
+                                  {row.delta !== 0 ? Math.abs(row.delta) : ""}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </CardContent>
