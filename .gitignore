@@ -1,0 +1,22 @@
+# dependencies
+node_modules/
+/.pnp
+.pnp.js
+
+# next.js build output
+/.next/
+/out/
+
+# env files — secrets set on Render dashboard, never committed
+.env
+.env.local
+.env*.local
+
+# debug logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# misc
+.DS_Store
+*.pem
